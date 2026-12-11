@@ -1,11 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Pin, Plus, Search, Trash2, X } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import {
-  createCampusNotice,
-  deleteCampusNotice,
-  toggleNoticePin,
-} from '../services/campusFirestore';
+import { Plus, Search, X } from 'lucide-react';
+import { addLocalNotice } from '../services/localBoardStore';
 import {
   AU_DEPARTMENTS,
   FIELD_LIMITS,
@@ -30,29 +25,20 @@ export function NoticesSection({
   onSelectNotice,
   onRefresh,
 }: NoticesSectionProps) {
-  const { user, profile, isAdmin, signIn } = useAuth();
   const [categoryFilter, setCategoryFilter] = useState<'All' | NoticeCategory>(
     'All',
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
 
-  // Form state
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [body, setBody] = useState('');
   const [category, setCategory] = useState<NoticeCategory>('Campus Update');
-  const [department, setDepartment] = useState<string>(
-    profile?.department || AU_DEPARTMENTS[0],
-  );
-  const [referenceCode, setReferenceCode] = useState('');
-  const [isPinned, setIsPinned] = useState(false);
+  const [department, setDepartment] = useState<string>(AU_DEPARTMENTS[0]);
+  const [authorName, setAuthorName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  const allowedCategories: NoticeCategory[] = isAdmin
-    ? [...NOTICE_CATEGORIES]
-    : ['Campus Update', 'Event'];
 
   const filteredNotices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -72,21 +58,8 @@ export function NoticesSection({
       .sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
   }, [notices, categoryFilter, searchQuery]);
 
-  const handleOpenComposer = () => {
-    if (!user) {
-      void signIn();
-      return;
-    }
-    setDepartment(profile?.department || AU_DEPARTMENTS[0]);
-    setCategory(isAdmin ? 'Exam Notice' : 'Campus Update');
-    setIsPinned(false);
-    setFormError(null);
-    setComposerOpen(true);
-  };
-
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user) return;
     if (title.trim().length < FIELD_LIMITS.noticeTitle.min) {
       setFormError('Title must be at least 4 characters.');
       return;
@@ -103,47 +76,28 @@ export function NoticesSection({
     setSubmitting(true);
     setFormError(null);
     try {
-      await createCampusNotice({
-        title,
-        summary,
-        body,
-        category: allowedCategories.includes(category)
-          ? category
-          : 'Campus Update',
+      const created: CampusNotice = {
+        id: `local-notice-${Date.now()}`,
+        title: title.trim().slice(0, FIELD_LIMITS.noticeTitle.max),
+        summary: summary.trim().slice(0, FIELD_LIMITS.noticeSummary.max),
+        body: body.trim().slice(0, FIELD_LIMITS.noticeBody.max),
+        category,
         department,
-        referenceCode: isAdmin ? referenceCode : undefined,
-        isPinned: isAdmin ? isPinned : false,
-        authorUid: user.uid,
-        authorName: profile?.displayName || user.displayName || 'AU Student',
-      });
+        isPinned: false,
+        visibility: 'campus',
+        authorUid: 'campus-visitor',
+        authorName: authorName.trim() || 'AU Student Contributor',
+      };
+      addLocalNotice(created);
       setTitle('');
       setSummary('');
       setBody('');
-      setReferenceCode('');
-      setIsPinned(false);
+      setAuthorName('');
       setComposerOpen(false);
       await onRefresh();
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to publish notice.',
-      );
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleTogglePin = async (notice: CampusNotice) => {
-    await toggleNoticePin(notice.id, !notice.isPinned);
-    await onRefresh();
-    onSelectNotice({ ...notice, isPinned: !notice.isPinned });
-  };
-
-  const handleDelete = async (notice: CampusNotice) => {
-    await deleteCampusNotice(notice.id);
-    if (selectedNotice?.id === notice.id) {
-      onSelectNotice(null);
-    }
-    await onRefresh();
   };
 
   return (
@@ -165,11 +119,14 @@ export function NoticesSection({
 
         <button
           type="button"
-          onClick={handleOpenComposer}
+          onClick={() => {
+            setFormError(null);
+            setComposerOpen(true);
+          }}
           className="px-4 py-2.5 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{user ? 'Post Update' : 'Sign In to Post'}</span>
+          <span>Post Update</span>
         </button>
       </div>
 
@@ -230,8 +187,7 @@ export function NoticesSection({
             No matching notices found
           </h2>
           <p className="text-sm text-[#5C5953] mt-1.5">
-            Try clearing your filter or publish a new campus update for fellow
-            students.
+            Try clearing your filter or publish a new campus update.
           </p>
         </div>
       ) : (
@@ -266,7 +222,9 @@ export function NoticesSection({
                     </div>
                     <span className="font-mono tabular-nums text-[#6B675F]">
                       {notice.isPinned ? 'Pinned · ' : ''}
-                      {formatTimestamp(notice.createdAt)}
+                      {notice.createdAt
+                        ? formatTimestamp(notice.createdAt)
+                        : 'Dec 2026'}
                     </span>
                   </div>
 
@@ -281,7 +239,6 @@ export function NoticesSection({
             })}
           </div>
 
-          {/* Editorial Circular Reader */}
           <aside className="lg:col-span-5 lg:sticky lg:top-24 bg-white border border-[#E6E0D6] rounded-xl p-6 sm:p-8">
             {selectedNotice ? (
               <div>
@@ -317,7 +274,9 @@ export function NoticesSection({
                   <div>
                     <dt className="text-[#6B675F]">Published</dt>
                     <dd className="font-mono tabular-nums text-[#161614] mt-0.5">
-                      {formatTimestamp(selectedNotice.createdAt)}
+                      {selectedNotice.createdAt
+                        ? formatTimestamp(selectedNotice.createdAt)
+                        : 'Dec 2026'}
                     </dd>
                   </div>
                   <div className="col-span-2">
@@ -331,31 +290,6 @@ export function NoticesSection({
                 <div className="py-5 text-sm text-[#292524] leading-relaxed whitespace-pre-line">
                   {selectedNotice.body}
                 </div>
-
-                {(isAdmin || selectedNotice.authorUid === user?.uid) && (
-                  <div className="pt-4 border-t border-[#ECE7DE] flex flex-wrap items-center gap-3">
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => void handleTogglePin(selectedNotice)}
-                        className="px-3.5 py-2 text-xs font-medium border border-[#D9D2C5] rounded-lg hover:bg-[#F2EFE9] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Pin className="w-3.5 h-3.5" />
-                        <span>
-                          {selectedNotice.isPinned ? 'Unpin Notice' : 'Pin Notice'}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(selectedNotice)}
-                      className="px-3.5 py-2 text-xs font-medium text-[#7A1C24] border border-[#E6D4D6] rounded-lg hover:bg-[#FAF1F2] inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Remove</span>
-                    </button>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="py-8 text-center">
@@ -372,7 +306,7 @@ export function NoticesSection({
         </div>
       )}
 
-      {/* Post Update / Notice Modal */}
+      {/* Post Update Modal */}
       {composerOpen && (
         <div
           className="fixed inset-0 z-50 bg-[#161614]/45 backdrop-blur-xs flex items-center justify-center p-4"
@@ -384,15 +318,13 @@ export function NoticesSection({
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#ECE7DE]">
               <div>
                 <p className="text-xs font-mono text-[#7A1C24]">
-                  {isAdmin
-                    ? 'Official Circular & Campus Notice'
-                    : 'Student Campus Update'}
+                  Campus Notice Board
                 </p>
                 <h2
                   id="notice-composer-title"
                   className="font-serif text-2xl font-semibold text-[#161614] mt-1"
                 >
-                  Publish to Notice Board
+                  Publish Campus Update
                 </h2>
               </div>
               <button
@@ -422,7 +354,7 @@ export function NoticesSection({
                     }
                     className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
                   >
-                    {allowedCategories.map((c) => (
+                    {NOTICE_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -450,6 +382,24 @@ export function NoticesSection({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="notice-author"
+                  className="block text-xs font-medium text-[#161614] mb-1.5"
+                >
+                  Your Name / Club (Optional)
+                </label>
+                <input
+                  id="notice-author"
+                  type="text"
+                  maxLength={FIELD_LIMITS.displayName.max}
+                  value={authorName}
+                  onChange={(e) => setAuthorName(e.target.value)}
+                  placeholder="e.g., AU Coding Society"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                />
               </div>
 
               <div>
@@ -511,37 +461,6 @@ export function NoticesSection({
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
                 />
               </div>
-
-              {isAdmin && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center pt-2">
-                  <div>
-                    <label
-                      htmlFor="notice-ref"
-                      className="block text-xs font-medium text-[#5C5953] mb-1.5"
-                    >
-                      Reference Code (Optional)
-                    </label>
-                    <input
-                      id="notice-ref"
-                      type="text"
-                      maxLength={FIELD_LIMITS.referenceCode.max}
-                      value={referenceCode}
-                      onChange={(e) => setReferenceCode(e.target.value)}
-                      placeholder="AU/EXAM/2026-415"
-                      className="w-full px-3.5 py-2 text-sm font-mono bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
-                    />
-                  </div>
-                  <label className="flex items-center gap-2.5 text-sm text-[#161614] pt-5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isPinned}
-                      onChange={(e) => setIsPinned(e.target.checked)}
-                      className="w-4 h-4 accent-[#7A1C24]"
-                    />
-                    <span>Pin to top of Notice Board</span>
-                  </label>
-                </div>
-              )}
 
               {formError && (
                 <p className="text-xs font-medium text-[#7A1C24]">{formError}</p>

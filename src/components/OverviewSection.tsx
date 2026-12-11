@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Compass, MapPin, Search, Users } from 'lucide-react';
+import { ArrowRight, Compass, MapPin, Search, Users } from 'lucide-react';
 import { AU_CAMPUS_IMAGES } from '../data/auCampusDirectory';
 import { formatTimestamp } from '../utils/dates';
 import type {
@@ -14,9 +14,6 @@ interface OverviewSectionProps {
   lostFoundItems: LostFoundItem[];
   hackathonPosts: HackathonPost[];
   loading: boolean;
-  isAdmin: boolean;
-  seeding: boolean;
-  onSeedBoard: () => Promise<void>;
   onNavigate: (tab: PortalTab) => void;
   onOpenNotice: (notice: CampusNotice) => void;
 }
@@ -26,9 +23,6 @@ export function OverviewSection({
   lostFoundItems,
   hackathonPosts,
   loading,
-  isAdmin,
-  seeding,
-  onSeedBoard,
   onNavigate,
   onOpenNotice,
 }: OverviewSectionProps) {
@@ -39,11 +33,6 @@ export function OverviewSection({
 
   const pinnedNotices = notices.filter((n) => n.isPinned).slice(0, 2);
   const recentNotices = notices.slice(0, 4);
-  const isBoardEmpty =
-    !loading &&
-    notices.length === 0 &&
-    lostFoundItems.length === 0 &&
-    hackathonPosts.length === 0;
 
   return (
     <div className="space-y-14">
@@ -58,9 +47,9 @@ export function OverviewSection({
               Andhra University Student Campus Hub
             </h1>
             <p className="mt-5 text-base text-[#5C5953] leading-relaxed max-w-[58ch]">
-              Check university exam circulars and live student updates, track
-              lost belongings across campus buildings, inspect classroom
-              availability, navigate Waltair blocks, and form hackathon teams.
+              Explore university exam circulars and campus updates, browse lost
+              and found items across blocks, inspect classroom availability,
+              navigate Waltair campus, and discover hackathon teams.
             </p>
           </div>
 
@@ -138,8 +127,7 @@ export function OverviewSection({
               Lost &amp; Found
             </p>
             <p className="text-xs text-[#5C5953] mt-1.5 leading-relaxed">
-              Report misplaced ID cards, electronics, and coordinate private
-              handovers.
+              Report misplaced ID cards, electronics, and coordinate handovers.
             </p>
           </button>
 
@@ -158,8 +146,7 @@ export function OverviewSection({
               Classrooms &amp; Labs
             </p>
             <p className="text-xs text-[#5C5953] mt-1.5 leading-relaxed">
-              Find lecture halls, computing labs, capacities, and live check-in
-              status.
+              Find lecture halls, computing labs, capacities, and live status.
             </p>
           </button>
 
@@ -184,36 +171,8 @@ export function OverviewSection({
         </div>
       </section>
 
-      {/* Admin Starter Seed Prompt when Firestore Board is Empty */}
-      {isBoardEmpty && isAdmin && (
-        <section className="bg-white border border-[#E6E0D6] rounded-xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-          <div>
-            <p className="text-xs font-mono text-[#7A1C24] mb-1">
-              Coordinator Setup
-            </p>
-            <h2 className="font-serif text-xl font-semibold text-[#161614]">
-              Initialize the Andhra University Campus Board
-            </h2>
-            <p className="text-sm text-[#5C5953] mt-1 max-w-xl">
-              Publish initial exam circulars, library hours, sample lost &amp;
-              found items, and hackathon team listings into Firestore for all
-              students.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={seeding}
-            onClick={() => void onSeedBoard()}
-            className="px-5 py-2.5 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            {seeding ? 'Publishing...' : 'Publish Starter Campus Board'}
-          </button>
-        </section>
-      )}
-
       {/* Editorial Front Page: Lead Notices & Campus Visual Spotlights */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-        {/* Left 7 columns: Pinned & Latest Campus Bulletins */}
         <div className="lg:col-span-7 space-y-6">
           <div className="flex items-baseline justify-between border-b border-[#E6E0D6] pb-3">
             <h2 className="font-serif text-2xl font-semibold text-[#161614]">
@@ -237,69 +196,49 @@ export function OverviewSection({
                 />
               ))}
             </div>
-          ) : recentNotices.length === 0 ? (
-            <div className="bg-white border border-[#E6E0D6] rounded-xl p-8 text-center">
-              <BookOpen
-                className="w-7 h-7 mx-auto text-[#7A1C24] mb-3"
-                strokeWidth={1.5}
-              />
-              <h3 className="font-serif text-lg font-semibold text-[#161614]">
-                No campus bulletins published yet
-              </h3>
-              <p className="text-sm text-[#5C5953] mt-1.5 max-w-md mx-auto">
-                Sign in with your university Google account to share a campus
-                update or official circular.
-              </p>
-              <button
-                type="button"
-                onClick={() => onNavigate('notices')}
-                className="mt-5 px-4 py-2 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors cursor-pointer"
-              >
-                Open Notice Board
-              </button>
-            </div>
           ) : (
             <div className="divide-y divide-[#ECE7DE] bg-white border border-[#E6E0D6] rounded-xl overflow-hidden">
-              {(pinnedNotices.length > 0 ? pinnedNotices : recentNotices.slice(0, 1)).map(
-                (lead) => (
-                  <button
-                    key={lead.id}
-                    type="button"
-                    onClick={() => onOpenNotice(lead)}
-                    className="w-full text-left p-6 hover:bg-[#FAF8F5] transition-colors cursor-pointer block"
-                  >
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#5C5953] mb-2">
-                      <span className="font-medium text-[#7A1C24]">
-                        {lead.category}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{lead.department}</span>
-                      {lead.referenceCode && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {lead.referenceCode}
-                          </span>
-                        </>
-                      )}
-                      {lead.isPinned && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-medium text-[#161614]">
-                            Pinned
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <h3 className="font-serif text-xl font-semibold text-[#161614] leading-snug">
-                      {lead.title}
-                    </h3>
-                    <p className="text-sm text-[#5C5953] mt-2 leading-relaxed line-clamp-2">
-                      {lead.summary}
-                    </p>
-                  </button>
-                ),
-              )}
+              {(pinnedNotices.length > 0
+                ? pinnedNotices
+                : recentNotices.slice(0, 1)
+              ).map((lead) => (
+                <button
+                  key={lead.id}
+                  type="button"
+                  onClick={() => onOpenNotice(lead)}
+                  className="w-full text-left p-6 hover:bg-[#FAF8F5] transition-colors cursor-pointer block"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#5C5953] mb-2">
+                    <span className="font-medium text-[#7A1C24]">
+                      {lead.category}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{lead.department}</span>
+                    {lead.referenceCode && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {lead.referenceCode}
+                        </span>
+                      </>
+                    )}
+                    {lead.isPinned && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-medium text-[#161614]">
+                          Pinned
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <h3 className="font-serif text-xl font-semibold text-[#161614] leading-snug">
+                    {lead.title}
+                  </h3>
+                  <p className="text-sm text-[#5C5953] mt-2 leading-relaxed line-clamp-2">
+                    {lead.summary}
+                  </p>
+                </button>
+              ))}
 
               {recentNotices
                 .filter((n) => !pinnedNotices.some((p) => p.id === n.id))
@@ -324,7 +263,9 @@ export function OverviewSection({
                       </h4>
                     </div>
                     <span className="text-xs font-mono tabular-nums text-[#6B675F] shrink-0 pt-1">
-                      {formatTimestamp(item.createdAt)}
+                      {item.createdAt
+                        ? formatTimestamp(item.createdAt)
+                        : 'Dec 2026'}
                     </span>
                   </button>
                 ))}
@@ -332,7 +273,6 @@ export function OverviewSection({
           )}
         </div>
 
-        {/* Right 5 columns: Campus Visual Features */}
         <div className="lg:col-span-5 space-y-6">
           <div className="flex items-baseline justify-between border-b border-[#E6E0D6] pb-3">
             <h2 className="font-serif text-2xl font-semibold text-[#161614]">

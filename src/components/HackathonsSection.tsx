@@ -1,16 +1,14 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Plus, Search, Trash2, Users, X } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { Plus, Search, Users, X } from 'lucide-react';
 import { AU_CAMPUS_IMAGES } from '../data/auCampusDirectory';
 import {
-  createHackathonJoinRequest,
-  createHackathonPost,
-  deleteHackathonPost,
-  fetchJoinRequestsForPost,
-  updateHackathonPostStatus,
-  updateJoinRequestStatus,
-} from '../services/campusFirestore';
+  addLocalHackathon,
+  addLocalJoinRequest,
+  getLocalJoinRequests,
+  setLocalHackathonStatus,
+} from '../services/localBoardStore';
 import {
+  AU_DEPARTMENTS,
   FIELD_LIMITS,
   HACKATHON_MODES,
   type HackathonJoinRequest,
@@ -31,7 +29,6 @@ export function HackathonsSection({
   loading,
   onRefresh,
 }: HackathonsSectionProps) {
-  const { user, profile, isAdmin, signIn } = useAuth();
   const [modeFilter, setModeFilter] = useState<'All' | HackathonMode>('All');
   const [statusFilter, setStatusFilter] = useState<'recruiting' | 'all'>(
     'recruiting',
@@ -40,6 +37,8 @@ export function HackathonsSection({
 
   // Create team post modal
   const [composerOpen, setComposerOpen] = useState(false);
+  const [authorName, setAuthorName] = useState('');
+  const [authorDept, setAuthorDept] = useState<string>(AU_DEPARTMENTS[0]);
   const [title, setTitle] = useState('');
   const [hackathonName, setHackathonName] = useState('');
   const [hackathonDate, setHackathonDate] = useState(getTodayInputDate());
@@ -55,11 +54,10 @@ export function HackathonsSection({
   // Join requests modal
   const [activePost, setActivePost] = useState<HackathonPost | null>(null);
   const [requests, setRequests] = useState<HackathonJoinRequest[]>([]);
-  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [applicantName, setApplicantName] = useState('');
   const [roleOffered, setRoleOffered] = useState('');
   const [pitch, setPitch] = useState('');
   const [contactHandle, setContactHandle] = useState('');
-  const [reqSubmitting, setReqSubmitting] = useState(false);
   const [reqError, setReqError] = useState<string | null>(null);
 
   const filteredPosts = useMemo(() => {
@@ -81,19 +79,8 @@ export function HackathonsSection({
     });
   }, [posts, modeFilter, statusFilter, searchQuery]);
 
-  const handleOpenComposer = () => {
-    if (!user) {
-      void signIn();
-      return;
-    }
-    setFormError(null);
-    setHackathonDate(getTodayInputDate());
-    setComposerOpen(true);
-  };
-
   const handleCreatePost = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user) return;
     if (title.trim().length < FIELD_LIMITS.hackTitle.min) {
       setFormError('Post headline must be at least 4 characters.');
       return;
@@ -126,148 +113,83 @@ export function HackathonsSection({
     setSubmitting(true);
     setFormError(null);
     try {
-      await createHackathonPost({
-        title,
-        hackathonName,
+      const target = Math.min(6, Math.max(2, Math.round(teamSizeTarget)));
+      const current = Math.min(target, Math.max(1, Math.round(currentMembers)));
+      addLocalHackathon({
+        id: `local-hack-${Date.now()}`,
+        title: title.trim().slice(0, FIELD_LIMITS.hackTitle.max),
+        hackathonName: hackathonName
+          .trim()
+          .slice(0, FIELD_LIMITS.hackathonName.max),
         hackathonDate,
-        description,
+        description: description
+          .trim()
+          .slice(0, FIELD_LIMITS.hackDescription.max),
         neededRoles,
         techStack,
-        teamSizeTarget,
-        currentMembers: Math.min(currentMembers, teamSizeTarget),
+        teamSizeTarget: target,
+        currentMembers: current,
         mode,
-        authorUid: user.uid,
-        authorName: profile?.displayName || user.displayName || 'AU Student',
-        authorDepartment:
-          profile?.department || 'Andhra University Student',
+        status: 'recruiting',
+        visibility: 'campus',
+        authorUid: 'campus-visitor',
+        authorName: authorName.trim() || 'AU Student',
+        authorDepartment: authorDept,
       });
       setTitle('');
       setHackathonName('');
       setNeededRolesText('');
       setTechStackText('');
       setDescription('');
+      setAuthorName('');
       setComposerOpen(false);
       await onRefresh();
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to create team listing.',
-      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const openRequestsModal = async (post: HackathonPost) => {
-    if (!user) {
-      void signIn();
-      return;
-    }
+  const openRequestsModal = (post: HackathonPost) => {
     setActivePost(post);
-    setRequests([]);
+    setRequests(getLocalJoinRequests(post.id));
     setReqError(null);
     setRoleOffered(post.neededRoles[0] || '');
     setPitch('');
     setContactHandle('');
-    setRequestsLoading(true);
-    try {
-      const list = await fetchJoinRequestsForPost(
-        post.id,
-        user.uid,
-        post.authorUid === user.uid,
-        isAdmin,
-      );
-      setRequests(list);
-    } catch (err) {
-      setReqError(
-        err instanceof Error ? err.message : 'Unable to load applications.',
-      );
-    } finally {
-      setRequestsLoading(false);
-    }
   };
 
-  const handleSubmitRequest = async (e: FormEvent) => {
+  const handleSubmitRequest = (e: FormEvent) => {
     e.preventDefault();
-    if (!user || !activePost) return;
+    if (!activePost) return;
     if (pitch.trim().length < FIELD_LIMITS.pitch.min) {
       setReqError('Please write at least 8 characters about how you can help.');
       return;
     }
 
-    setReqSubmitting(true);
-    setReqError(null);
-    try {
-      await createHackathonJoinRequest({
-        postId: activePost.id,
-        applicantUid: user.uid,
-        applicantName: profile?.displayName || user.displayName || 'AU Student',
-        applicantDepartment:
-          profile?.department || 'Andhra University Student',
-        roleOffered,
-        pitch,
-        contactHandle,
-      });
-      setPitch('');
-      setContactHandle('');
-      const refreshed = await fetchJoinRequestsForPost(
-        activePost.id,
-        user.uid,
-        activePost.authorUid === user.uid,
-        isAdmin,
-      );
-      setRequests(refreshed);
-    } catch (err) {
-      setReqError(
-        err instanceof Error ? err.message : 'Unable to send join request.',
-      );
-    } finally {
-      setReqSubmitting(false);
-    }
-  };
-
-  const handleRequestDecision = async (
-    requestId: string,
-    status: 'accepted' | 'declined',
-  ) => {
-    if (!user || !activePost) return;
-    await updateJoinRequestStatus(activePost.id, requestId, status);
-    if (status === 'accepted') {
-      const nextCount = Math.min(
-        activePost.teamSizeTarget,
-        activePost.currentMembers + 1,
-      );
-      const nextStatus =
-        nextCount >= activePost.teamSizeTarget ? 'full' : 'recruiting';
-      await updateHackathonPostStatus(activePost.id, nextStatus, nextCount);
-      setActivePost({
-        ...activePost,
-        currentMembers: nextCount,
-        status: nextStatus,
-      });
-      await onRefresh();
-    }
-    const refreshed = await fetchJoinRequestsForPost(
-      activePost.id,
-      user.uid,
-      activePost.authorUid === user.uid,
-      isAdmin,
-    );
-    setRequests(refreshed);
+    addLocalJoinRequest(activePost.id, {
+      id: `local-req-${Date.now()}`,
+      postId: activePost.id,
+      applicantUid: 'campus-visitor',
+      applicantName: applicantName.trim() || 'AU Student',
+      applicantDepartment: 'Andhra University',
+      roleOffered: roleOffered.trim().slice(0, FIELD_LIMITS.roleOffered.max),
+      pitch: pitch.trim().slice(0, FIELD_LIMITS.pitch.max),
+      contactHandle: contactHandle
+        .trim()
+        .slice(0, FIELD_LIMITS.contactMethod.max),
+      status: 'pending',
+    });
+    setPitch('');
+    setContactHandle('');
+    setApplicantName('');
+    setRequests(getLocalJoinRequests(activePost.id));
   };
 
   const handleStatusChange = async (
     post: HackathonPost,
     nextStatus: 'recruiting' | 'full' | 'closed',
   ) => {
-    await updateHackathonPostStatus(post.id, nextStatus, post.currentMembers);
-    await onRefresh();
-  };
-
-  const handleDeletePost = async (post: HackathonPost) => {
-    await deleteHackathonPost(post.id);
-    if (activePost?.id === post.id) {
-      setActivePost(null);
-    }
+    setLocalHackathonStatus(post.id, nextStatus, post.currentMembers);
     await onRefresh();
   };
 
@@ -293,11 +215,15 @@ export function HackathonsSection({
           <div className="mt-6 flex flex-wrap items-center gap-4">
             <button
               type="button"
-              onClick={handleOpenComposer}
+              onClick={() => {
+                setFormError(null);
+                setHackathonDate(getTodayInputDate());
+                setComposerOpen(true);
+              }}
               className="px-4 py-2.5 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>{user ? 'Post Team Listing' : 'Sign In to Post Team'}</span>
+              <span>Post Team Listing</span>
             </button>
             <span className="text-xs font-mono tabular-nums text-[#5C5953]">
               {posts.filter((p) => p.status === 'recruiting').length} teams
@@ -416,89 +342,86 @@ export function HackathonsSection({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filteredPosts.map((post) => {
-            const isOwner = user?.uid === post.authorUid;
-            return (
-              <article
-                key={post.id}
-                className="bg-white border border-[#E6E0D6] rounded-xl p-6 flex flex-col justify-between gap-5"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5953] mb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[#1B4965]">
-                        {post.mode}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-medium text-[#161614]">
-                        {post.hackathonName}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {post.hackathonDate}
-                      </span>
-                    </div>
-                    <span
-                      className={`font-medium capitalize ${
-                        post.status === 'recruiting'
-                          ? 'text-emerald-700'
-                          : 'text-[#6B675F]'
-                      }`}
-                    >
-                      {post.status}
+          {filteredPosts.map((post) => (
+            <article
+              key={post.id}
+              className="bg-white border border-[#E6E0D6] rounded-xl p-6 flex flex-col justify-between gap-5"
+            >
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5953] mb-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-[#1B4965]">
+                      {post.mode}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-[#161614]">
+                      {post.hackathonName}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {post.hackathonDate}
                     </span>
                   </div>
-
-                  <h2 className="font-serif text-xl font-semibold text-[#161614] leading-snug">
-                    {post.title}
-                  </h2>
-
-                  <p className="text-sm text-[#5C5953] mt-2 leading-relaxed">
-                    {post.description}
-                  </p>
-
-                  <dl className="mt-4 pt-4 border-t border-[#F2EFE9] space-y-1.5 text-xs">
-                    <div className="flex flex-wrap gap-1.5">
-                      <dt className="text-[#6B675F]">Looking for:</dt>
-                      <dd className="font-medium text-[#7A1C24]">
-                        {post.neededRoles.join(' · ')}
-                      </dd>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <dt className="text-[#6B675F]">Stack:</dt>
-                      <dd className="font-mono text-[#161614]">
-                        {post.techStack.join(' · ')}
-                      </dd>
-                    </div>
-                  </dl>
+                  <span
+                    className={`font-medium capitalize ${
+                      post.status === 'recruiting'
+                        ? 'text-emerald-700'
+                        : 'text-[#6B675F]'
+                    }`}
+                  >
+                    {post.status}
+                  </span>
                 </div>
 
-                <div className="pt-4 border-t border-[#ECE7DE] flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-[#5C5953]">
-                    <p className="font-medium text-[#161614]">
-                      Lead: {post.authorName}
-                    </p>
-                    <p className="font-mono tabular-nums text-[#6B675F] mt-0.5">
-                      Team {post.currentMembers}/{post.teamSizeTarget} ·{' '}
-                      {post.authorDepartment}
-                    </p>
+                <h2 className="font-serif text-xl font-semibold text-[#161614] leading-snug">
+                  {post.title}
+                </h2>
+
+                <p className="text-sm text-[#5C5953] mt-2 leading-relaxed">
+                  {post.description}
+                </p>
+
+                <dl className="mt-4 pt-4 border-t border-[#F2EFE9] space-y-1.5 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    <dt className="text-[#6B675F]">Looking for:</dt>
+                    <dd className="font-medium text-[#7A1C24]">
+                      {post.neededRoles.join(' · ')}
+                    </dd>
                   </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <dt className="text-[#6B675F]">Stack:</dt>
+                    <dd className="font-mono text-[#161614]">
+                      {post.techStack.join(' · ')}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {post.status !== 'closed' && (
-                      <button
-                        type="button"
-                        onClick={() => void openRequestsModal(post)}
-                        className="px-3.5 py-2 text-xs font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Users className="w-3.5 h-3.5" />
-                        <span>
-                          {isOwner ? 'Applications' : 'Request to Join'}
-                        </span>
-                      </button>
-                    )}
+              <div className="pt-4 border-t border-[#ECE7DE] flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[#5C5953]">
+                  <p className="font-medium text-[#161614]">
+                    Lead: {post.authorName}
+                  </p>
+                  <p className="font-mono tabular-nums text-[#6B675F] mt-0.5">
+                    Team {post.currentMembers}/{post.teamSizeTarget} ·{' '}
+                    {post.authorDepartment}
+                  </p>
+                </div>
 
-                    {isOwner && post.status === 'recruiting' && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {post.status !== 'closed' && (
+                    <button
+                      type="button"
+                      onClick={() => openRequestsModal(post)}
+                      className="px-3.5 py-2 text-xs font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Connect with Team</span>
+                    </button>
+                  )}
+
+                  {post.id.startsWith('local-hack-') &&
+                    post.status === 'recruiting' && (
                       <button
                         type="button"
                         onClick={() => void handleStatusChange(post, 'full')}
@@ -507,22 +430,10 @@ export function HackathonsSection({
                         Mark Full
                       </button>
                     )}
-
-                    {(isOwner || isAdmin) && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeletePost(post)}
-                        aria-label={`Delete ${post.title}`}
-                        className="p-2 text-[#7A1C24] hover:bg-[#FAF1F2] rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
                 </div>
-              </article>
-            );
-          })}
+              </div>
+            </article>
+          ))}
         </div>
       )}
 
@@ -558,6 +469,45 @@ export function HackathonsSection({
             </div>
 
             <form onSubmit={handleCreatePost} className="mt-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="hack-author"
+                    className="block text-xs font-medium text-[#161614] mb-1.5"
+                  >
+                    Your Name (Optional)
+                  </label>
+                  <input
+                    id="hack-author"
+                    type="text"
+                    value={authorName}
+                    onChange={(e) => setAuthorName(e.target.value)}
+                    placeholder="AU Student"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="hack-dept"
+                    className="block text-xs font-medium text-[#161614] mb-1.5"
+                  >
+                    Department
+                  </label>
+                  <select
+                    id="hack-dept"
+                    value={authorDept}
+                    onChange={(e) => setAuthorDept(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                  >
+                    {AU_DEPARTMENTS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label
                   htmlFor="hack-title"
@@ -760,7 +710,7 @@ export function HackathonsSection({
       )}
 
       {/* Join Requests Modal */}
-      {activePost && user && (
+      {activePost && (
         <div
           className="fixed inset-0 z-50 bg-[#161614]/45 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
@@ -791,21 +741,15 @@ export function HackathonsSection({
             </div>
 
             <div className="mt-5 space-y-5">
-              {requestsLoading ? (
-                <p className="text-sm text-[#5C5953]">
-                  Loading join requests...
-                </p>
-              ) : requests.length > 0 ? (
+              {requests.length > 0 && (
                 <div className="space-y-3">
                   <p className="text-xs font-medium text-[#5C5953]">
-                    {activePost.authorUid === user.uid
-                      ? 'Incoming Teammate Applications'
-                      : 'Your Application'}
+                    Submitted Interest Notes
                   </p>
                   {requests.map((r) => (
                     <div
                       key={r.id}
-                      className="p-4 bg-[#FAF8F5] border border-[#E6E0D6] rounded-lg space-y-2"
+                      className="p-4 bg-[#FAF8F5] border border-[#E6E0D6] rounded-lg space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#161614]">
@@ -815,129 +759,110 @@ export function HackathonsSection({
                           {r.status}
                         </span>
                       </div>
-                      <p className="text-xs text-[#6B675F]">
-                        {r.applicantDepartment}
-                      </p>
                       <p className="text-sm text-[#292524]">{r.pitch}</p>
                       <p className="text-xs font-mono text-[#5C5953]">
                         Contact: {r.contactHandle}
                       </p>
-
-                      {(activePost.authorUid === user.uid || isAdmin) &&
-                        r.status === 'pending' && (
-                          <div className="pt-2 flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleRequestDecision(r.id, 'accepted')
-                              }
-                              className="px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 cursor-pointer"
-                            >
-                              Accept Partner
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleRequestDecision(r.id, 'declined')
-                              }
-                              className="px-3 py-1.5 text-xs font-medium border border-[#D9D2C5] text-[#5C5953] rounded-md hover:bg-white cursor-pointer"
-                            >
-                              Decline
-                            </button>
-                          </div>
-                        )}
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="text-xs text-[#5C5953]">
-                  {activePost.authorUid === user.uid
-                    ? 'No applications yet.'
-                    : 'Send a quick pitch with your role and GitHub/Discord/campus meetup preference.'}
-                </p>
               )}
 
-              {activePost.authorUid !== user.uid &&
-                activePost.status === 'recruiting' && (
-                  <form
-                    onSubmit={handleSubmitRequest}
-                    className="pt-4 border-t border-[#ECE7DE] space-y-3"
-                  >
-                    <div>
-                      <label
-                        htmlFor="req-role"
-                        className="block text-xs font-medium text-[#161614] mb-1"
-                      >
-                        Role You Offer
-                      </label>
-                      <input
-                        id="req-role"
-                        type="text"
-                        required
-                        minLength={FIELD_LIMITS.roleOffered.min}
-                        maxLength={FIELD_LIMITS.roleOffered.max}
-                        value={roleOffered}
-                        onChange={(e) => setRoleOffered(e.target.value)}
-                        placeholder="e.g., Frontend & Figma UI"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="req-pitch"
-                        className="block text-xs font-medium text-[#161614] mb-1"
-                      >
-                        Skills &amp; Past Builds
-                      </label>
-                      <textarea
-                        id="req-pitch"
-                        rows={3}
-                        required
-                        minLength={FIELD_LIMITS.pitch.min}
-                        maxLength={FIELD_LIMITS.pitch.max}
-                        value={pitch}
-                        onChange={(e) => setPitch(e.target.value)}
-                        placeholder="Share relevant projects, frameworks, or availability on campus."
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="req-handle"
-                        className="block text-xs font-medium text-[#161614] mb-1"
-                      >
-                        GitHub / Discord / Campus Contact
-                      </label>
-                      <input
-                        id="req-handle"
-                        type="text"
-                        required
-                        minLength={FIELD_LIMITS.contactMethod.min}
-                        maxLength={FIELD_LIMITS.contactMethod.max}
-                        value={contactHandle}
-                        onChange={(e) => setContactHandle(e.target.value)}
-                        placeholder="github.com/yourhandle or a-hub at 16:00"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
-                      />
-                    </div>
+              {activePost.status === 'recruiting' && (
+                <form
+                  onSubmit={handleSubmitRequest}
+                  className="pt-4 border-t border-[#ECE7DE] space-y-3"
+                >
+                  <div>
+                    <label
+                      htmlFor="req-name"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      Your Name
+                    </label>
+                    <input
+                      id="req-name"
+                      type="text"
+                      value={applicantName}
+                      onChange={(e) => setApplicantName(e.target.value)}
+                      placeholder="AU Student"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="req-role"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      Role You Offer
+                    </label>
+                    <input
+                      id="req-role"
+                      type="text"
+                      required
+                      minLength={FIELD_LIMITS.roleOffered.min}
+                      maxLength={FIELD_LIMITS.roleOffered.max}
+                      value={roleOffered}
+                      onChange={(e) => setRoleOffered(e.target.value)}
+                      placeholder="e.g., Frontend & Figma UI"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="req-pitch"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      Skills &amp; Past Builds
+                    </label>
+                    <textarea
+                      id="req-pitch"
+                      rows={3}
+                      required
+                      minLength={FIELD_LIMITS.pitch.min}
+                      maxLength={FIELD_LIMITS.pitch.max}
+                      value={pitch}
+                      onChange={(e) => setPitch(e.target.value)}
+                      placeholder="Share relevant projects, frameworks, or availability on campus."
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="req-handle"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      GitHub / Discord / Campus Contact
+                    </label>
+                    <input
+                      id="req-handle"
+                      type="text"
+                      required
+                      minLength={FIELD_LIMITS.contactMethod.min}
+                      maxLength={FIELD_LIMITS.contactMethod.max}
+                      value={contactHandle}
+                      onChange={(e) => setContactHandle(e.target.value)}
+                      placeholder="github.com/yourhandle or a-hub at 16:00"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
 
-                    {reqError && (
-                      <p className="text-xs font-medium text-[#7A1C24]">
-                        {reqError}
-                      </p>
-                    )}
+                  {reqError && (
+                    <p className="text-xs font-medium text-[#7A1C24]">
+                      {reqError}
+                    </p>
+                  )}
 
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={reqSubmitting}
-                        className="px-4 py-2 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors cursor-pointer disabled:opacity-60"
-                      >
-                        {reqSubmitting ? 'Sending...' : 'Send Application'}
-                      </button>
-                    </div>
-                  </form>
-                )}
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors cursor-pointer"
+                    >
+                      Save Note
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

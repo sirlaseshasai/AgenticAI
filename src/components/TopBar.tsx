@@ -1,10 +1,11 @@
-import { useAuth } from '../contexts/AuthContext';
+import { MessageSquare } from 'lucide-react';
 import type { PortalTab } from '../types/campus';
 
 interface TopBarProps {
   activeTab: PortalTab;
+  chatOpen: boolean;
   onNavigate: (tab: PortalTab) => void;
-  onOpenProfile: () => void;
+  onToggleChat: () => void;
 }
 
 const NAV_ITEMS: { id: PortalTab; label: string }[] = [
@@ -15,22 +16,12 @@ const NAV_ITEMS: { id: PortalTab; label: string }[] = [
   { id: 'hackathons', label: 'Hackathons' },
 ];
 
-export function TopBar({ activeTab, onNavigate, onOpenProfile }: TopBarProps) {
-  const { user, profile, authReady, authBusy, signIn } = useAuth();
-
-  const handlePrimaryAction = () => {
-    if (user) {
-      onOpenProfile();
-    } else {
-      void signIn();
-    }
-  };
-
-  const firstName =
-    profile?.displayName?.split(' ')[0] ||
-    user?.displayName?.split(' ')[0] ||
-    'Profile';
-
+export function TopBar({
+  activeTab,
+  chatOpen,
+  onNavigate,
+  onToggleChat,
+}: TopBarProps) {
   return (
     <header className="sticky top-0 z-40 bg-[#FAF8F5]/95 backdrop-blur-sm border-b border-[#E6E0D6]">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
@@ -67,19 +58,20 @@ export function TopBar({ activeTab, onNavigate, onOpenProfile }: TopBarProps) {
           })}
         </nav>
 
-        {/* Zone 3: 1 Primary Action */}
+        {/* Zone 3: Top-Right Chatbot Toggle */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
-            disabled={!authReady || authBusy}
-            onClick={handlePrimaryAction}
-            className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7A1C24] disabled:opacity-60 ${
-              user
-                ? 'bg-[#F2EFE9] text-[#161614] border border-[#D9D2C5] hover:bg-[#EAE5DC]'
+            onClick={onToggleChat}
+            aria-expanded={chatOpen}
+            className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7A1C24] ${
+              chatOpen
+                ? 'bg-[#161614] text-white'
                 : 'bg-[#7A1C24] text-white hover:bg-[#61151C]'
             }`}
           >
-            {user ? firstName : authBusy ? 'Signing in...' : 'Student Sign In'}
+            <MessageSquare className="w-4 h-4 shrink-0" />
+            <span>Campus Chat</span>
           </button>
         </div>
       </div>

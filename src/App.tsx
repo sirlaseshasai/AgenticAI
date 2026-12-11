@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { CampusChatbot } from './components/CampusChatbot';
 import { CampusMapSection } from './components/CampusMapSection';
 import { ClassroomsSection } from './components/ClassroomsSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -6,16 +7,26 @@ import { HackathonsSection } from './components/HackathonsSection';
 import { LostFoundSection } from './components/LostFoundSection';
 import { NoticesSection } from './components/NoticesSection';
 import { OverviewSection } from './components/OverviewSection';
-import { StudentProfileModal } from './components/StudentProfileModal';
 import { TopBar } from './components/TopBar';
-import { AuthProvider, useAuth } from './contexts/AuthContext';
+import {
+  STARTER_HACKATHON_POSTS,
+  STARTER_LOST_FOUND,
+  STARTER_NOTICES,
+} from './data/auStarterBoard';
 import {
   fetchCampusNotices,
   fetchClassroomChecks,
   fetchHackathonPosts,
   fetchLostFoundItems,
-  seedStarterCampusBoard,
 } from './services/campusFirestore';
+import {
+  getHackathonStatusOverrides,
+  getLocalHackathons,
+  getLocalLostFound,
+  getLocalNotices,
+  getLocalRoomChecks,
+  getResolvedIds,
+} from './services/localBoardStore';
 import type {
   CampusNotice,
   ClassroomStatusCheck,
@@ -25,22 +36,20 @@ import type {
 } from './types/campus';
 
 function CampusPortalShell() {
-  const { user, profile, isAdmin, authError } = useAuth();
   const [activeTab, setActiveTab] = useState<PortalTab>('overview');
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
-  // Live Firestore collections
-  const [notices, setNotices] = useState<CampusNotice[]>([]);
-  const [lostFoundItems, setLostFoundItems] = useState<LostFoundItem[]>([]);
-  const [hackathonPosts, setHackathonPosts] = useState<HackathonPost[]>([]);
+  const [notices, setNotices] = useState<CampusNotice[]>(STARTER_NOTICES);
+  const [lostFoundItems, setLostFoundItems] =
+    useState<LostFoundItem[]>(STARTER_LOST_FOUND);
+  const [hackathonPosts, setHackathonPosts] = useState<HackathonPost[]>(
+    STARTER_HACKATHON_POSTS,
+  );
   const [classroomChecks, setClassroomChecks] = useState<
     ClassroomStatusCheck[]
   >([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
 
-  // Cross-section navigation state
   const [selectedNotice, setSelectedNotice] = useState<CampusNotice | null>(
     null,
   );
@@ -49,24 +58,44 @@ function CampusPortalShell() {
     useState<string>('');
 
   const loadAllCampusData = useCallback(async () => {
-    setLoadError(null);
+    const localNotices = getLocalNotices();
+    const localLost = getLocalLostFound();
+    const localHack = getLocalHackathons();
+    const localChecks = getLocalRoomChecks();
+    const resolvedIds = getResolvedIds();
+    const hackOverrides = getHackathonStatusOverrides();
+
     try {
-      const [n, lf, hp, cc] = await Promise.all([
-        fetchCampusNotices(),
-        fetchLostFoundItems(),
-        fetchHackathonPosts(),
-        fetchClassroomChecks(),
-      ]);
-      setNotices(n);
-      setLostFoundItems(lf);
-      setHackathonPosts(hp);
-      setClassroomChecks(cc);
-    } catch (err) {
-      setLoadError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load campus board data.',
+      const [remoteNotices, remoteLost, remoteHack, remoteChecks] =
+        await Promise.all([
+          fetchCampusNotices().catch(() => []),
+          fetchLostFoundItems().catch(() => []),
+          fetchHackathonPosts().catch(() => []),
+          fetchClassroomChecks().catch(() => []),
+        ]);
+
+      const mergedNotices = [
+        ...localNotices,
+        ...(remoteNotices.length > 0 ? remoteNotices : STARTER_NOTICES),
+      ];
+      const mergedLost = [
+        ...localLost,
+        ...(remoteLost.length > 0 ? remoteLost : STARTER_LOST_FOUND),
+      ].map((item) =>
+        resolvedIds.includes(item.id) ? { ...item, status: 'resolved' as const } : item,
       );
+      const mergedHack = [
+        ...localHack,
+        ...(remoteHack.length > 0 ? remoteHack : STARTER_HACKATHON_POSTS),
+      ].map((post) =>
+        hackOverrides[post.id] ? { ...post, ...hackOverrides[post.id] } : post,
+      );
+      const mergedChecks = [...localChecks, ...remoteChecks];
+
+      setNotices(mergedNotices);
+      setLostFoundItems(mergedLost);
+      setHackathonPosts(mergedHack);
+      setClassroomChecks(mergedChecks);
     } finally {
       setLoading(false);
     }
@@ -75,20 +104,6 @@ function CampusPortalShell() {
   useEffect(() => {
     void loadAllCampusData();
   }, [loadAllCampusData]);
-
-  const handleSeedBoard = async () => {
-    if (!user || !isAdmin) return;
-    setSeeding(true);
-    try {
-      await seedStarterCampusBoard(
-        user.uid,
-        profile?.displayName || user.displayName || 'AU Campus Coordinator',
-      );
-      await loadAllCampusData();
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   const handleNavigate = (tab: PortalTab) => {
     setActiveTab(tab);
@@ -117,33 +132,20 @@ function CampusPortalShell() {
     <div className="min-h-screen flex flex-col bg-[#FAF8F5] text-[#161614]">
       <TopBar
         activeTab={activeTab}
+        chatOpen={chatOpen}
         onNavigate={handleNavigate}
-        onOpenProfile={() => setProfileOpen(true)}
+        onToggleChat={() => setChatOpen((prev) => !prev)}
       />
 
-      <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-        {(authError || loadError) && (
-          <div className="mb-6 bg-[#FAF1F2] border border-[#E6D4D6] rounded-xl px-5 py-3.5 text-xs text-[#7A1C24] flex items-center justify-between gap-4">
-            <span>{authError || loadError}</span>
-            <button
-              type="button"
-              onClick={() => void loadAllCampusData()}
-              className="font-medium underline cursor-pointer shrink-0"
-            >
-              Retry
-            </button>
-          </div>
-        )}
+      <CampusChatbot open={chatOpen} onClose={() => setChatOpen(false)} />
 
+      <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
         {activeTab === 'overview' && (
           <OverviewSection
             notices={notices}
             lostFoundItems={lostFoundItems}
             hackathonPosts={hackathonPosts}
             loading={loading}
-            isAdmin={isAdmin}
-            seeding={seeding}
-            onSeedBoard={handleSeedBoard}
             onNavigate={handleNavigate}
             onOpenNotice={handleOpenNoticeFromOverview}
           />
@@ -155,10 +157,7 @@ function CampusPortalShell() {
             loading={loading}
             selectedNotice={selectedNotice}
             onSelectNotice={setSelectedNotice}
-            onRefresh={async () => {
-              const next = await fetchCampusNotices();
-              setNotices(next);
-            }}
+            onRefresh={loadAllCampusData}
           />
         )}
 
@@ -166,10 +165,7 @@ function CampusPortalShell() {
           <LostFoundSection
             items={lostFoundItems}
             loading={loading}
-            onRefresh={async () => {
-              const next = await fetchLostFoundItems();
-              setLostFoundItems(next);
-            }}
+            onRefresh={loadAllCampusData}
             onJumpToBuilding={handleJumpToBuildingOnMap}
           />
         )}
@@ -179,10 +175,7 @@ function CampusPortalShell() {
             checks={classroomChecks}
             initialBuildingFilter={classroomBuildingFilter}
             onClearBuildingFilter={() => setClassroomBuildingFilter('')}
-            onRefreshChecks={async () => {
-              const next = await fetchClassroomChecks();
-              setClassroomChecks(next);
-            }}
+            onRefreshChecks={loadAllCampusData}
             onJumpToBuilding={handleJumpToBuildingOnMap}
           />
         )}
@@ -201,10 +194,7 @@ function CampusPortalShell() {
           <HackathonsSection
             posts={hackathonPosts}
             loading={loading}
-            onRefresh={async () => {
-              const next = await fetchHackathonPosts();
-              setHackathonPosts(next);
-            }}
+            onRefresh={loadAllCampusData}
           />
         )}
       </main>
@@ -258,11 +248,6 @@ function CampusPortalShell() {
           </div>
         </div>
       </footer>
-
-      <StudentProfileModal
-        open={profileOpen}
-        onClose={() => setProfileOpen(false)}
-      />
     </div>
   );
 }
@@ -270,9 +255,7 @@ function CampusPortalShell() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <CampusPortalShell />
-      </AuthProvider>
+      <CampusPortalShell />
     </ErrorBoundary>
   );
 }

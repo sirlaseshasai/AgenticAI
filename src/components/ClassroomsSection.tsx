@@ -1,12 +1,11 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Clock, MapPin, Search, X } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
 import {
   AU_CAMPUS_BUILDINGS,
   AU_CAMPUS_IMAGES,
   AU_CLASSROOMS,
 } from '../data/auCampusDirectory';
-import { createClassroomCheck } from '../services/campusFirestore';
+import { addLocalRoomCheck } from '../services/localBoardStore';
 import {
   CLASSROOM_OCCUPANCY_STATUSES,
   FIELD_LIMITS,
@@ -32,7 +31,6 @@ export function ClassroomsSection({
   onRefreshChecks,
   onJumpToBuilding,
 }: ClassroomsSectionProps) {
-  const { user, profile, signIn } = useAuth();
   const [buildingFilter, setBuildingFilter] = useState<string>(
     initialBuildingFilter || 'All',
   );
@@ -48,6 +46,7 @@ export function ClassroomsSection({
   const [occupancyStatus, setOccupancyStatus] =
     useState<ClassroomOccupancyStatus>('Available');
   const [note, setNote] = useState('');
+  const [reporterName, setReporterName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
 
@@ -71,7 +70,11 @@ export function ClassroomsSection({
         liveStatus: live ? live.occupancyStatus : room.defaultStatus,
         liveNote: live ? live.note : room.scheduleNote,
         liveReporter: live ? live.reporterName : null,
-        liveTime: live ? formatTimestamp(live.createdAt) : null,
+        liveTime: live
+          ? live.createdAt
+            ? formatTimestamp(live.createdAt)
+            : 'Just now'
+          : null,
       };
     });
   }, [latestCheckByRoom]);
@@ -108,10 +111,6 @@ export function ClassroomsSection({
   ]);
 
   const openCheckModal = (room: ClassroomDirectoryEntry) => {
-    if (!user) {
-      void signIn();
-      return;
-    }
     setSelectedRoom(room);
     setOccupancyStatus(room.defaultStatus);
     setNote('');
@@ -120,7 +119,7 @@ export function ClassroomsSection({
 
   const handleSubmitCheck = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedRoom) return;
+    if (!selectedRoom) return;
     if (note.trim().length < FIELD_LIMITS.roomCheckNote.min) {
       setCheckError('Please provide a short status note (at least 3 chars).');
       return;
@@ -128,20 +127,19 @@ export function ClassroomsSection({
     setSubmitting(true);
     setCheckError(null);
     try {
-      await createClassroomCheck({
+      addLocalRoomCheck({
+        id: `local-room-${Date.now()}`,
         roomCode: selectedRoom.roomCode,
         buildingName: selectedRoom.buildingName,
         occupancyStatus,
-        note,
-        reporterUid: user.uid,
-        reporterName: profile?.displayName || user.displayName || 'AU Student',
+        note: note.trim().slice(0, FIELD_LIMITS.roomCheckNote.max),
+        visibility: 'campus',
+        reporterUid: 'campus-visitor',
+        reporterName: reporterName.trim() || 'AU Student',
       });
       setSelectedRoom(null);
+      setReporterName('');
       await onRefreshChecks();
-    } catch (err) {
-      setCheckError(
-        err instanceof Error ? err.message : 'Unable to update room status.',
-      );
     } finally {
       setSubmitting(false);
     }
@@ -174,8 +172,8 @@ export function ClassroomsSection({
             </h1>
             <p className="text-sm text-[#5C5953] mt-2 max-w-xl leading-relaxed">
               Locate lecture halls, computing labs, seminar spaces, and quiet
-              reading rooms across Andhra University blocks. Students can check
-              in live occupancy updates when classes end early.
+              reading rooms across Andhra University blocks and check current
+              availability.
             </p>
           </div>
 
@@ -202,9 +200,9 @@ export function ClassroomsSection({
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#6B675F]">Live Check-ins</p>
+              <p className="text-xs text-[#6B675F]">Total Indexed</p>
               <p className="font-mono tabular-nums text-2xl font-semibold text-[#1B4965] mt-0.5">
-                {checks.length}
+                {enrichedRooms.length}
               </p>
             </div>
           </div>
@@ -295,7 +293,7 @@ export function ClassroomsSection({
         </div>
       </div>
 
-      {/* Classroom Table / Cards */}
+      {/* Classroom List */}
       {filteredRooms.length === 0 ? (
         <div className="bg-white border border-[#E6E0D6] rounded-xl p-10 text-center">
           <h2 className="font-serif text-xl font-semibold text-[#161614]">
@@ -367,7 +365,7 @@ export function ClassroomsSection({
                   className="px-3.5 py-2 text-xs font-medium bg-[#F2EFE9] text-[#161614] rounded-lg hover:bg-[#EAE5DC] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Clock className="w-3.5 h-3.5" />
-                  <span>Report Room Status</span>
+                  <span>Update Status</span>
                 </button>
               </div>
             </div>
@@ -393,7 +391,7 @@ export function ClassroomsSection({
                   id="room-checkin-heading"
                   className="font-serif text-xl font-semibold text-[#161614] mt-1"
                 >
-                  Update Live Room Status
+                  Update Room Occupancy
                 </h2>
               </div>
               <button
@@ -407,6 +405,23 @@ export function ClassroomsSection({
             </div>
 
             <form onSubmit={handleSubmitCheck} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="room-reporter"
+                  className="block text-xs font-medium text-[#161614] mb-1.5"
+                >
+                  Your Name (Optional)
+                </label>
+                <input
+                  id="room-reporter"
+                  type="text"
+                  value={reporterName}
+                  onChange={(e) => setReporterName(e.target.value)}
+                  placeholder="AU Student"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                />
+              </div>
+
               <div>
                 <label
                   htmlFor="room-status-select"

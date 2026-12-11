@@ -1,16 +1,14 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, MapPin, MessageSquare, Plus, Search, Trash2, X } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { CheckCircle2, MapPin, MessageSquare, Plus, Search, X } from 'lucide-react';
 import { AU_CAMPUS_BUILDINGS } from '../data/auCampusDirectory';
 import {
-  createLostFoundClaim,
-  createLostFoundItem,
-  deleteLostFoundItem,
-  fetchClaimsForItem,
-  resolveLostFoundItem,
-  updateClaimStatus,
-} from '../services/campusFirestore';
+  addLocalClaim,
+  addLocalLostFound,
+  getLocalClaims,
+  markLocalLostFoundResolved,
+} from '../services/localBoardStore';
 import {
+  AU_DEPARTMENTS,
   FIELD_LIMITS,
   LOST_FOUND_CATEGORIES,
   type LostFoundCategory,
@@ -32,7 +30,6 @@ export function LostFoundSection({
   onRefresh,
   onJumpToBuilding,
 }: LostFoundSectionProps) {
-  const { user, profile, isAdmin, signIn } = useAuth();
   const [typeFilter, setTypeFilter] = useState<'all' | 'lost' | 'found' | 'resolved'>('all');
   const [categoryFilter, setCategoryFilter] = useState<'All' | LostFoundCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -46,16 +43,17 @@ export function LostFoundSection({
   const [locationNote, setLocationNote] = useState('');
   const [dateOccurred, setDateOccurred] = useState(getTodayInputDate());
   const [description, setDescription] = useState('');
+  const [reporterName, setReporterName] = useState('');
+  const [reporterDept, setReporterDept] = useState<string>(AU_DEPARTMENTS[0]);
   const [submitting, setSubmitting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
   // Handover / Claims modal state
   const [activeItem, setActiveItem] = useState<LostFoundItem | null>(null);
   const [claims, setClaims] = useState<LostFoundClaim[]>([]);
-  const [claimsLoading, setClaimsLoading] = useState(false);
+  const [claimantName, setClaimantName] = useState('');
   const [claimNote, setClaimNote] = useState('');
   const [contactMethod, setContactMethod] = useState('');
-  const [claimSubmitting, setClaimSubmitting] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
 
   const filteredItems = useMemo(() => {
@@ -75,19 +73,8 @@ export function LostFoundSection({
     });
   }, [items, typeFilter, categoryFilter, searchQuery]);
 
-  const handleOpenReport = () => {
-    if (!user) {
-      void signIn();
-      return;
-    }
-    setReportError(null);
-    setDateOccurred(getTodayInputDate());
-    setReportOpen(true);
-  };
-
   const handleCreateItem = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user) return;
     if (title.trim().length < FIELD_LIMITS.lostTitle.min) {
       setReportError('Item title must be at least 3 characters.');
       return;
@@ -100,123 +87,74 @@ export function LostFoundSection({
     setSubmitting(true);
     setReportError(null);
     try {
-      await createLostFoundItem({
-        title,
-        description,
+      addLocalLostFound({
+        id: `local-lf-${Date.now()}`,
+        title: title.trim().slice(0, FIELD_LIMITS.lostTitle.max),
+        description: description
+          .trim()
+          .slice(0, FIELD_LIMITS.lostDescription.max),
         itemType,
         category,
         buildingName,
-        locationNote,
+        locationNote: locationNote
+          .trim()
+          .slice(0, FIELD_LIMITS.locationNote.max),
         dateOccurred,
-        authorUid: user.uid,
-        authorName: profile?.displayName || user.displayName || 'AU Student',
-        authorDepartment: profile?.department || 'Andhra University Student',
+        status: 'open',
+        visibility: 'campus',
+        authorUid: 'campus-visitor',
+        authorName: reporterName.trim() || 'AU Student',
+        authorDepartment: reporterDept,
       });
       setTitle('');
       setLocationNote('');
       setDescription('');
+      setReporterName('');
       setReportOpen(false);
       await onRefresh();
-    } catch (err) {
-      setReportError(
-        err instanceof Error ? err.message : 'Unable to submit item report.',
-      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const openHandoverModal = async (item: LostFoundItem) => {
-    if (!user) {
-      void signIn();
-      return;
-    }
+  const openHandoverModal = (item: LostFoundItem) => {
     setActiveItem(item);
-    setClaims([]);
+    setClaims(getLocalClaims(item.id));
     setClaimError(null);
     setClaimNote('');
     setContactMethod('');
-    setClaimsLoading(true);
-    try {
-      const list = await fetchClaimsForItem(
-        item.id,
-        user.uid,
-        item.authorUid === user.uid,
-        isAdmin,
-      );
-      setClaims(list);
-    } catch (err) {
-      setClaimError(
-        err instanceof Error ? err.message : 'Unable to load handover notes.',
-      );
-    } finally {
-      setClaimsLoading(false);
-    }
   };
 
-  const handleSubmitClaim = async (e: FormEvent) => {
+  const handleSubmitClaim = (e: FormEvent) => {
     e.preventDefault();
-    if (!user || !activeItem) return;
+    if (!activeItem) return;
     if (claimNote.trim().length < FIELD_LIMITS.claimNote.min) {
       setClaimError('Please write at least 6 characters describing verification details.');
       return;
     }
-    setClaimSubmitting(true);
-    setClaimError(null);
-    try {
-      await createLostFoundClaim({
-        itemId: activeItem.id,
-        claimantUid: user.uid,
-        claimantName: profile?.displayName || user.displayName || 'AU Student',
-        claimantDepartment: profile?.department || 'Andhra University Student',
-        note: claimNote,
-        contactMethod,
-      });
-      setClaimNote('');
-      setContactMethod('');
-      const refreshed = await fetchClaimsForItem(
-        activeItem.id,
-        user.uid,
-        activeItem.authorUid === user.uid,
-        isAdmin,
-      );
-      setClaims(refreshed);
-    } catch (err) {
-      setClaimError(
-        err instanceof Error ? err.message : 'Unable to submit claim.',
-      );
-    } finally {
-      setClaimSubmitting(false);
-    }
-  };
-
-  const handleClaimAction = async (
-    claimId: string,
-    status: 'accepted' | 'declined',
-  ) => {
-    if (!user || !activeItem) return;
-    await updateClaimStatus(activeItem.id, claimId, status);
-    const refreshed = await fetchClaimsForItem(
-      activeItem.id,
-      user.uid,
-      activeItem.authorUid === user.uid,
-      isAdmin,
-    );
-    setClaims(refreshed);
+    const newClaim: LostFoundClaim = {
+      id: `local-claim-${Date.now()}`,
+      itemId: activeItem.id,
+      claimantUid: 'campus-visitor',
+      claimantName: claimantName.trim() || 'AU Student',
+      claimantDepartment: 'Andhra University',
+      note: claimNote.trim().slice(0, FIELD_LIMITS.claimNote.max),
+      contactMethod: contactMethod
+        .trim()
+        .slice(0, FIELD_LIMITS.contactMethod.max),
+      status: 'pending',
+    };
+    addLocalClaim(activeItem.id, newClaim);
+    setClaimNote('');
+    setContactMethod('');
+    setClaimantName('');
+    setClaims(getLocalClaims(activeItem.id));
   };
 
   const handleResolveItem = async (item: LostFoundItem) => {
-    await resolveLostFoundItem(item.id);
+    markLocalLostFoundResolved(item.id);
     if (activeItem?.id === item.id) {
       setActiveItem({ ...item, status: 'resolved' });
-    }
-    await onRefresh();
-  };
-
-  const handleDeleteItem = async (item: LostFoundItem) => {
-    await deleteLostFoundItem(item.id);
-    if (activeItem?.id === item.id) {
-      setActiveItem(null);
     }
     await onRefresh();
   };
@@ -233,19 +171,22 @@ export function LostFoundSection({
             Lost &amp; Found Board
           </h1>
           <p className="text-sm text-[#5C5953] mt-2 max-w-2xl">
-            Report misplaced ID cards, calculators, books, or keys across AU
-            blocks. Claims and handover contact details stay private between the
-            finder and claimant.
+            Browse misplaced ID cards, calculators, books, or keys across AU
+            blocks and submit handover notes directly without signing in.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={handleOpenReport}
+          onClick={() => {
+            setReportError(null);
+            setDateOccurred(getTodayInputDate());
+            setReportOpen(true);
+          }}
           className="px-4 py-2.5 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{user ? 'Report Item' : 'Sign In to Report'}</span>
+          <span>Report Item</span>
         </button>
       </div>
 
@@ -332,91 +273,88 @@ export function LostFoundSection({
           </h2>
           <p className="text-sm text-[#5C5953] mt-1.5">
             If you found or misplaced something on campus, submit a report so
-            other students can reach out safely.
+            other students can reach out.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filteredItems.map((item) => {
-            const isOwner = user?.uid === item.authorUid;
-            return (
-              <article
-                key={item.id}
-                className="bg-white border border-[#E6E0D6] rounded-xl p-6 flex flex-col justify-between gap-5"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5953] mb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`font-semibold uppercase tracking-wide ${
-                          item.itemType === 'lost'
-                            ? 'text-[#7A1C24]'
-                            : 'text-[#1B4965]'
-                        }`}
-                      >
-                        {item.itemType === 'lost' ? 'Lost' : 'Found'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{item.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {item.dateOccurred}
-                      </span>
-                    </div>
+          {filteredItems.map((item) => (
+            <article
+              key={item.id}
+              className="bg-white border border-[#E6E0D6] rounded-xl p-6 flex flex-col justify-between gap-5"
+            >
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5953] mb-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`font-medium ${
-                        item.status === 'resolved'
-                          ? 'text-emerald-700'
-                          : 'text-[#5C5953]'
+                      className={`font-semibold uppercase tracking-wide ${
+                        item.itemType === 'lost'
+                          ? 'text-[#7A1C24]'
+                          : 'text-[#1B4965]'
                       }`}
                     >
-                      {item.status === 'resolved' ? 'Resolved' : 'Open'}
+                      {item.itemType === 'lost' ? 'Lost' : 'Found'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{item.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {item.dateOccurred}
                     </span>
                   </div>
-
-                  <h2 className="font-serif text-xl font-semibold text-[#161614] leading-snug">
-                    {item.title}
-                  </h2>
-                  <p className="text-sm text-[#5C5953] mt-2 leading-relaxed">
-                    {item.description}
-                  </p>
+                  <span
+                    className={`font-medium ${
+                      item.status === 'resolved'
+                        ? 'text-emerald-700'
+                        : 'text-[#5C5953]'
+                    }`}
+                  >
+                    {item.status === 'resolved' ? 'Resolved' : 'Open'}
+                  </span>
                 </div>
 
-                <div className="pt-4 border-t border-[#ECE7DE] space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5953]">
-                    <button
-                      type="button"
-                      onClick={() => onJumpToBuilding(item.buildingName)}
-                      className="inline-flex items-center gap-1.5 text-[#1B4965] font-medium hover:underline cursor-pointer"
-                    >
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{item.buildingName}</span>
-                    </button>
-                    <span className="truncate max-w-[240px]">
-                      {item.locationNote}
-                    </span>
-                  </div>
+                <h2 className="font-serif text-xl font-semibold text-[#161614] leading-snug">
+                  {item.title}
+                </h2>
+                <p className="text-sm text-[#5C5953] mt-2 leading-relaxed">
+                  {item.description}
+                </p>
+              </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs text-[#6B675F]">
-                      Posted by {item.authorName}
-                    </span>
+              <div className="pt-4 border-t border-[#ECE7DE] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5953]">
+                  <button
+                    type="button"
+                    onClick={() => onJumpToBuilding(item.buildingName)}
+                    className="inline-flex items-center gap-1.5 text-[#1B4965] font-medium hover:underline cursor-pointer"
+                  >
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>{item.buildingName}</span>
+                  </button>
+                  <span className="truncate max-w-[240px]">
+                    {item.locationNote}
+                  </span>
+                </div>
 
-                    <div className="flex items-center gap-2">
-                      {item.status === 'open' && (
-                        <button
-                          type="button"
-                          onClick={() => void openHandoverModal(item)}
-                          className="px-3.5 py-2 text-xs font-medium bg-[#F2EFE9] text-[#161614] rounded-lg hover:bg-[#EAE5DC] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span>
-                            {isOwner ? 'View Claims' : 'Coordinate Handover'}
-                          </span>
-                        </button>
-                      )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-[#6B675F]">
+                    Posted by {item.authorName}
+                  </span>
 
-                      {isOwner && item.status === 'open' && (
+                  <div className="flex items-center gap-2">
+                    {item.status === 'open' && (
+                      <button
+                        type="button"
+                        onClick={() => openHandoverModal(item)}
+                        className="px-3.5 py-2 text-xs font-medium bg-[#F2EFE9] text-[#161614] rounded-lg hover:bg-[#EAE5DC] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>Coordinate Handover</span>
+                      </button>
+                    )}
+
+                    {item.id.startsWith('local-lf-') &&
+                      item.status === 'open' && (
                         <button
                           type="button"
                           onClick={() => void handleResolveItem(item)}
@@ -426,23 +364,11 @@ export function LostFoundSection({
                           <span>Mark Resolved</span>
                         </button>
                       )}
-
-                      {(isOwner || isAdmin) && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteItem(item)}
-                          aria-label={`Delete ${item.title}`}
-                          className="p-2 text-[#7A1C24] hover:bg-[#FAF1F2] rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
                   </div>
                 </div>
-              </article>
-            );
-          })}
+              </div>
+            </article>
+          ))}
         </div>
       )}
 
@@ -501,6 +427,46 @@ export function LostFoundSection({
                 >
                   I Found Something
                 </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="lf-reporter"
+                    className="block text-xs font-medium text-[#161614] mb-1.5"
+                  >
+                    Your Name (Optional)
+                  </label>
+                  <input
+                    id="lf-reporter"
+                    type="text"
+                    maxLength={FIELD_LIMITS.displayName.max}
+                    value={reporterName}
+                    onChange={(e) => setReporterName(e.target.value)}
+                    placeholder="AU Student"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="lf-dept"
+                    className="block text-xs font-medium text-[#161614] mb-1.5"
+                  >
+                    Department
+                  </label>
+                  <select
+                    id="lf-dept"
+                    value={reporterDept}
+                    onChange={(e) => setReporterDept(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                  >
+                    {AU_DEPARTMENTS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -613,7 +579,7 @@ export function LostFoundSection({
                   htmlFor="lf-desc"
                   className="block text-xs font-medium text-[#161614] mb-1.5"
                 >
-                  Identifying Details (Avoid posting phone numbers publicly)
+                  Identifying Details
                 </label>
                 <textarea
                   id="lf-desc"
@@ -655,8 +621,8 @@ export function LostFoundSection({
         </div>
       )}
 
-      {/* Private Handover & Claims Modal */}
-      {activeItem && user && (
+      {/* Handover Modal */}
+      {activeItem && (
         <div
           className="fixed inset-0 z-50 bg-[#161614]/45 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
@@ -667,7 +633,7 @@ export function LostFoundSection({
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#ECE7DE]">
               <div>
                 <p className="text-xs font-mono text-[#1B4965]">
-                  Private Handover Channel
+                  Handover &amp; Pickup Notes
                 </p>
                 <h2
                   id="handover-heading"
@@ -687,25 +653,24 @@ export function LostFoundSection({
             </div>
 
             <div className="mt-5 space-y-5">
-              {claimsLoading ? (
-                <p className="text-sm text-[#5C5953]">
-                  Loading handover notes...
-                </p>
-              ) : claims.length > 0 ? (
+              <p className="text-xs text-[#5C5953]">
+                Physical collection point: Sir C.R. Reddy Student Plaza Lost &amp;
+                Found Desk (07:00 – 21:00) or coordinate below.
+              </p>
+
+              {claims.length > 0 && (
                 <div className="space-y-3">
                   <p className="text-xs font-medium text-[#5C5953]">
-                    {activeItem.authorUid === user.uid
-                      ? 'Incoming Handover Requests'
-                      : 'Your Submitted Handover Notes'}
+                    Submitted Handover Notes
                   </p>
                   {claims.map((c) => (
                     <div
                       key={c.id}
-                      className="p-4 bg-[#FAF8F5] border border-[#E6E0D6] rounded-lg space-y-2"
+                      className="p-4 bg-[#FAF8F5] border border-[#E6E0D6] rounded-lg space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#161614]">
-                          {c.claimantName} · {c.claimantDepartment}
+                          {c.claimantName}
                         </span>
                         <span className="font-mono uppercase text-[#1B4965]">
                           {c.status}
@@ -715,103 +680,87 @@ export function LostFoundSection({
                       <p className="text-xs font-mono text-[#5C5953]">
                         Meetup / Contact: {c.contactMethod}
                       </p>
-
-                      {(activeItem.authorUid === user.uid || isAdmin) &&
-                        c.status === 'pending' && (
-                          <div className="pt-2 flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleClaimAction(c.id, 'accepted')
-                              }
-                              className="px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 cursor-pointer"
-                            >
-                              Accept Handover
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleClaimAction(c.id, 'declined')
-                              }
-                              className="px-3 py-1.5 text-xs font-medium border border-[#D9D2C5] text-[#5C5953] rounded-md hover:bg-white cursor-pointer"
-                            >
-                              Decline
-                            </button>
-                          </div>
-                        )}
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="text-xs text-[#5C5953]">
-                  {activeItem.authorUid === user.uid
-                    ? 'No handover claims submitted yet.'
-                    : 'Submit a private verification note below. Only the item poster can read your contact details.'}
-                </p>
               )}
 
-              {activeItem.authorUid !== user.uid &&
-                activeItem.status === 'open' && (
-                  <form
-                    onSubmit={handleSubmitClaim}
-                    className="pt-4 border-t border-[#ECE7DE] space-y-3"
-                  >
-                    <div>
-                      <label
-                        htmlFor="claim-note"
-                        className="block text-xs font-medium text-[#161614] mb-1"
-                      >
-                        Verification Note
-                      </label>
-                      <textarea
-                        id="claim-note"
-                        rows={3}
-                        required
-                        minLength={FIELD_LIMITS.claimNote.min}
-                        maxLength={FIELD_LIMITS.claimNote.max}
-                        value={claimNote}
-                        onChange={(e) => setClaimNote(e.target.value)}
-                        placeholder="Describe a unique mark, contents, or where you found/left it."
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="claim-contact"
-                        className="block text-xs font-medium text-[#161614] mb-1"
-                      >
-                        Preferred Campus Meetup / Contact
-                      </label>
-                      <input
-                        id="claim-contact"
-                        type="text"
-                        required
-                        minLength={FIELD_LIMITS.contactMethod.min}
-                        maxLength={FIELD_LIMITS.contactMethod.max}
-                        value={contactMethod}
-                        onChange={(e) => setContactMethod(e.target.value)}
-                        placeholder="e.g., Student Plaza Desk at 13:30 / Discord @username"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
-                      />
-                    </div>
+              {activeItem.status === 'open' && (
+                <form
+                  onSubmit={handleSubmitClaim}
+                  className="pt-4 border-t border-[#ECE7DE] space-y-3"
+                >
+                  <div>
+                    <label
+                      htmlFor="claim-name"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      Your Name
+                    </label>
+                    <input
+                      id="claim-name"
+                      type="text"
+                      value={claimantName}
+                      onChange={(e) => setClaimantName(e.target.value)}
+                      placeholder="AU Student"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="claim-note"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      Verification Note
+                    </label>
+                    <textarea
+                      id="claim-note"
+                      rows={3}
+                      required
+                      minLength={FIELD_LIMITS.claimNote.min}
+                      maxLength={FIELD_LIMITS.claimNote.max}
+                      value={claimNote}
+                      onChange={(e) => setClaimNote(e.target.value)}
+                      placeholder="Describe a unique mark, contents, or where you found/left it."
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="claim-contact"
+                      className="block text-xs font-medium text-[#161614] mb-1"
+                    >
+                      Preferred Campus Meetup / Contact
+                    </label>
+                    <input
+                      id="claim-contact"
+                      type="text"
+                      required
+                      minLength={FIELD_LIMITS.contactMethod.min}
+                      maxLength={FIELD_LIMITS.contactMethod.max}
+                      value={contactMethod}
+                      onChange={(e) => setContactMethod(e.target.value)}
+                      placeholder="e.g., Student Plaza Desk at 13:30"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#D9D2C5] rounded-lg focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
 
-                    {claimError && (
-                      <p className="text-xs font-medium text-[#7A1C24]">
-                        {claimError}
-                      </p>
-                    )}
+                  {claimError && (
+                    <p className="text-xs font-medium text-[#7A1C24]">
+                      {claimError}
+                    </p>
+                  )}
 
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={claimSubmitting}
-                        className="px-4 py-2 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors cursor-pointer disabled:opacity-60"
-                      >
-                        {claimSubmitting ? 'Sending...' : 'Send Private Note'}
-                      </button>
-                    </div>
-                  </form>
-                )}
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-sm font-medium bg-[#7A1C24] text-white rounded-lg hover:bg-[#61151C] transition-colors cursor-pointer"
+                    >
+                      Save Handover Note
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>
