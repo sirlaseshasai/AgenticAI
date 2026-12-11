@@ -1,0 +1,437 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Security Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sirlaseshasai@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidBoundedStringList(arr, minItems, maxItems, maxItemLen) {
+      return arr is list &&
+        arr.size() >= minItems &&
+        arr.size() <= maxItems &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= maxItemLen));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'department', 'yearOfStudy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'department', 'yearOfStudy', 'skills', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidString(data.displayName, 2, 80) &&
+        isValidString(data.department, 2, 80) &&
+        data.yearOfStudy in ['1st Year', '2nd Year', '3rd Year', '4th Year', 'PG / PhD', 'Faculty / Staff'] &&
+        (!('skills' in data) || isValidBoundedStringList(data.skills, 0, 8, 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'rollNumber', 'phone', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidString(data.email, 5, 160) &&
+        (!('rollNumber' in data) || isValidString(data.rollNumber, 0, 32)) &&
+        (!('phone' in data) || isValidString(data.phone, 0, 24)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampusNotice(data) {
+      return data.keys().hasAll(['title', 'summary', 'body', 'category', 'department', 'isPinned', 'visibility', 'authorUid', 'authorName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'summary', 'body', 'category', 'department', 'referenceCode', 'isPinned', 'visibility', 'authorUid', 'authorName', 'createdAt', 'updatedAt']) &&
+        isValidString(data.title, 4, 140) &&
+        isValidString(data.summary, 8, 280) &&
+        isValidString(data.body, 10, 2400) &&
+        data.category in ['Exam Notice', 'Academic', 'Campus Update', 'Event', 'Placement'] &&
+        isValidString(data.department, 2, 80) &&
+        (!('referenceCode' in data) || isValidString(data.referenceCode, 2, 40)) &&
+        data.isPinned is bool &&
+        data.visibility == 'campus' &&
+        isValidId(data.authorUid) &&
+        isValidString(data.authorName, 2, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLostFoundItem(data) {
+      return data.keys().hasAll(['title', 'description', 'itemType', 'category', 'buildingName', 'locationNote', 'dateOccurred', 'status', 'visibility', 'authorUid', 'authorName', 'authorDepartment', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'description', 'itemType', 'category', 'buildingName', 'locationNote', 'dateOccurred', 'status', 'visibility', 'authorUid', 'authorName', 'authorDepartment', 'createdAt', 'updatedAt']) &&
+        isValidString(data.title, 3, 120) &&
+        isValidString(data.description, 8, 800) &&
+        data.itemType in ['lost', 'found'] &&
+        data.category in ['ID & Cards', 'Electronics', 'Books & Notes', 'Keys & Accessories', 'Other'] &&
+        isValidString(data.buildingName, 2, 80) &&
+        isValidString(data.locationNote, 2, 140) &&
+        isValidString(data.dateOccurred, 4, 24) &&
+        data.status in ['open', 'resolved'] &&
+        data.visibility == 'campus' &&
+        isValidId(data.authorUid) &&
+        isValidString(data.authorName, 2, 80) &&
+        isValidString(data.authorDepartment, 2, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLostFoundClaim(data, itemId) {
+      return data.keys().hasAll(['itemId', 'claimantUid', 'claimantName', 'claimantDepartment', 'note', 'contactMethod', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['itemId', 'claimantUid', 'claimantName', 'claimantDepartment', 'note', 'contactMethod', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.itemId) &&
+        data.itemId == itemId &&
+        isValidId(data.claimantUid) &&
+        isValidString(data.claimantName, 2, 80) &&
+        isValidString(data.claimantDepartment, 2, 80) &&
+        isValidString(data.note, 6, 500) &&
+        isValidString(data.contactMethod, 3, 120) &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHackathonPost(data) {
+      return data.keys().hasAll(['title', 'hackathonName', 'hackathonDate', 'description', 'neededRoles', 'techStack', 'teamSizeTarget', 'currentMembers', 'mode', 'status', 'visibility', 'authorUid', 'authorName', 'authorDepartment', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'hackathonName', 'hackathonDate', 'description', 'neededRoles', 'techStack', 'teamSizeTarget', 'currentMembers', 'mode', 'status', 'visibility', 'authorUid', 'authorName', 'authorDepartment', 'createdAt', 'updatedAt']) &&
+        isValidString(data.title, 4, 120) &&
+        isValidString(data.hackathonName, 3, 100) &&
+        isValidString(data.hackathonDate, 4, 32) &&
+        isValidString(data.description, 10, 800) &&
+        isValidBoundedStringList(data.neededRoles, 1, 6, 48) &&
+        isValidBoundedStringList(data.techStack, 1, 8, 36) &&
+        data.teamSizeTarget is int &&
+        data.teamSizeTarget >= 2 &&
+        data.teamSizeTarget <= 6 &&
+        data.currentMembers is int &&
+        data.currentMembers >= 1 &&
+        data.currentMembers <= data.teamSizeTarget &&
+        data.mode in ['On-Campus', 'Online', 'Hybrid'] &&
+        data.status in ['recruiting', 'full', 'closed'] &&
+        data.visibility == 'campus' &&
+        isValidId(data.authorUid) &&
+        isValidString(data.authorName, 2, 80) &&
+        isValidString(data.authorDepartment, 2, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHackathonJoinRequest(data, postId) {
+      return data.keys().hasAll(['postId', 'applicantUid', 'applicantName', 'applicantDepartment', 'roleOffered', 'pitch', 'contactHandle', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['postId', 'applicantUid', 'applicantName', 'applicantDepartment', 'roleOffered', 'pitch', 'contactHandle', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.postId) &&
+        data.postId == postId &&
+        isValidId(data.applicantUid) &&
+        isValidString(data.applicantName, 2, 80) &&
+        isValidString(data.applicantDepartment, 2, 80) &&
+        isValidString(data.roleOffered, 2, 60) &&
+        isValidString(data.pitch, 8, 500) &&
+        isValidString(data.contactHandle, 3, 120) &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClassroomStatusCheck(data) {
+      return data.keys().hasAll(['roomCode', 'buildingName', 'occupancyStatus', 'note', 'visibility', 'reporterUid', 'reporterName', 'createdAt']) &&
+        data.keys().hasOnly(['roomCode', 'buildingName', 'occupancyStatus', 'note', 'visibility', 'reporterUid', 'reporterName', 'createdAt']) &&
+        isValidString(data.roomCode, 2, 32) &&
+        isValidString(data.buildingName, 2, 80) &&
+        data.occupancyStatus in ['Available', 'In Session', 'Lab Reserved', 'Maintenance'] &&
+        isValidString(data.note, 3, 160) &&
+        data.visibility == 'campus' &&
+        isValidId(data.reporterUid) &&
+        isValidString(data.reporterName, 2, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Admins Registry (Read-only for verified self-check)
+    // -------------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Users & Isolated Private PII
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'yearOfStudy', 'skills', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) &&
+          docId == 'contact' &&
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          docId == 'contact' &&
+          isVerifiedUser() &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'rollNumber', 'phone', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Campus Notices & Live Updates
+    // -------------------------------------------------------------------------
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && existing().visibility == 'campus';
+      allow list: if existing().visibility == 'campus';
+      allow create: if isValidId(noticeId) &&
+        isVerifiedUser() &&
+        isValidCampusNotice(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (incoming().category in ['Campus Update', 'Event'] && incoming().isPinned == false)
+        );
+      allow update: if isValidId(noticeId) &&
+        isVerifiedUser() &&
+        isValidCampusNotice(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().visibility == existing().visibility &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'body', 'category', 'department', 'referenceCode', 'isPinned', 'updatedAt'])
+          ) ||
+          (
+            isOwner(existing().authorUid) &&
+            existing().category in ['Campus Update', 'Event'] &&
+            incoming().category in ['Campus Update', 'Event'] &&
+            incoming().isPinned == existing().isPinned &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'body', 'category', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(noticeId) && isVerifiedUser() && (isOwner(existing().authorUid) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // Lost & Found + Private Handover Claims
+    // -------------------------------------------------------------------------
+    match /lost_found/{itemId} {
+      allow get: if isValidId(itemId) && existing().visibility == 'campus';
+      allow list: if existing().visibility == 'campus';
+      allow create: if isValidId(itemId) &&
+        isVerifiedUser() &&
+        isValidLostFoundItem(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) &&
+        isVerifiedUser() &&
+        isValidLostFoundItem(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().visibility == existing().visibility &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(existing().authorUid) &&
+            existing().status == 'open' &&
+            (
+              (incoming().status == 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              (incoming().status == 'open' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'buildingName', 'locationNote', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isValidId(itemId) && isVerifiedUser() && (isOwner(existing().authorUid) || isAdmin());
+
+      match /claims/{claimId} {
+        allow get: if isValidId(itemId) && isValidId(claimId) && isSignedIn() && (
+          existing().claimantUid == request.auth.uid ||
+          get(/databases/$(database)/documents/lost_found/$(itemId)).data.authorUid == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isValidId(itemId) && isSignedIn() && (
+          existing().claimantUid == request.auth.uid ||
+          get(/databases/$(database)/documents/lost_found/$(itemId)).data.authorUid == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(itemId) && isValidId(claimId) &&
+          isVerifiedUser() &&
+          isValidLostFoundClaim(incoming(), itemId) &&
+          incoming().claimantUid == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/lost_found/$(itemId)) &&
+          get(/databases/$(database)/documents/lost_found/$(itemId)).data.status == 'open';
+        allow update: if isValidId(itemId) && isValidId(claimId) &&
+          isVerifiedUser() &&
+          isValidLostFoundClaim(incoming(), itemId) &&
+          incoming().itemId == existing().itemId &&
+          incoming().claimantUid == existing().claimantUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status == 'pending' &&
+          (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/lost_found/$(itemId)).data.authorUid == request.auth.uid &&
+              incoming().status in ['accepted', 'declined'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(itemId) && isValidId(claimId) && isVerifiedUser() && (isOwner(existing().claimantUid) || isAdmin());
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Hackathon Partner Finder + Join Requests
+    // -------------------------------------------------------------------------
+    match /hackathon_posts/{postId} {
+      allow get: if isValidId(postId) && existing().visibility == 'campus';
+      allow list: if existing().visibility == 'campus';
+      allow create: if isValidId(postId) &&
+        isVerifiedUser() &&
+        isValidHackathonPost(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().status == 'recruiting' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(postId) &&
+        isVerifiedUser() &&
+        isValidHackathonPost(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().visibility == existing().visibility &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(existing().authorUid) &&
+            existing().status != 'closed' &&
+            (
+              (incoming().status in ['recruiting', 'full', 'closed'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentMembers', 'updatedAt'])) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'neededRoles', 'techStack', 'teamSizeTarget', 'currentMembers', 'mode', 'status', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isValidId(postId) && isVerifiedUser() && (isOwner(existing().authorUid) || isAdmin());
+
+      match /join_requests/{requestId} {
+        allow get: if isValidId(postId) && isValidId(requestId) && isSignedIn() && (
+          existing().applicantUid == request.auth.uid ||
+          get(/databases/$(database)/documents/hackathon_posts/$(postId)).data.authorUid == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isValidId(postId) && isSignedIn() && (
+          existing().applicantUid == request.auth.uid ||
+          get(/databases/$(database)/documents/hackathon_posts/$(postId)).data.authorUid == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(postId) && isValidId(requestId) &&
+          isVerifiedUser() &&
+          isValidHackathonJoinRequest(incoming(), postId) &&
+          incoming().applicantUid == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/hackathon_posts/$(postId)) &&
+          get(/databases/$(database)/documents/hackathon_posts/$(postId)).data.status == 'recruiting';
+        allow update: if isValidId(postId) && isValidId(requestId) &&
+          isVerifiedUser() &&
+          isValidHackathonJoinRequest(incoming(), postId) &&
+          incoming().postId == existing().postId &&
+          incoming().applicantUid == existing().applicantUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status == 'pending' &&
+          (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/hackathon_posts/$(postId)).data.authorUid == request.auth.uid &&
+              incoming().status in ['accepted', 'declined'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(postId) && isValidId(requestId) && isVerifiedUser() && (isOwner(existing().applicantUid) || isAdmin());
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Live Classroom Status Check-Ins
+    // -------------------------------------------------------------------------
+    match /classroom_checks/{checkId} {
+      allow get: if isValidId(checkId) && existing().visibility == 'campus';
+      allow list: if existing().visibility == 'campus';
+      allow create: if isValidId(checkId) &&
+        isVerifiedUser() &&
+        isValidClassroomStatusCheck(incoming()) &&
+        incoming().reporterUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(checkId) && isVerifiedUser() && (isOwner(existing().reporterUid) || isAdmin());
+    }
+  }
+}

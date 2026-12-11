@@ -1,0 +1,8 @@
+{
+  "name": "Andhra University Campus Portal",
+  "description": "Official student portal for Andhra University, Visakhapatnam: live campus updates, official notices, lost and found, classroom directory, interactive campus map, and hackathon partner finder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

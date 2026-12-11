@@ -1,0 +1,478 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Publicly scoped campus profile metadata without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "yearOfStudy": {
+          "type": "string",
+          "enum": ["1st Year", "2nd Year", "3rd Year", "4th Year", "PG / PhD", "Faculty / Staff"]
+        },
+        "skills": {
+          "type": "array",
+          "description": "Up to 8 technical or academic skills."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "department", "yearOfStudy", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated student PII record accessible only to the owner or campus admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "rollNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "CampusNotice": {
+      "title": "CampusNotice",
+      "description": "Official university notices and student-submitted campus updates.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 140
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 280
+        },
+        "body": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2400
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Exam Notice", "Academic", "Campus Update", "Event", "Placement"]
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "referenceCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["campus"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "summary", "body", "category", "department", "isPinned", "visibility", "authorUid", "authorName", "createdAt", "updatedAt"]
+    },
+    "LostFoundItem": {
+      "title": "LostFoundItem",
+      "description": "Lost or found item reports across Andhra University buildings.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 800
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["lost", "found"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["ID & Cards", "Electronics", "Books & Notes", "Keys & Accessories", "Other"]
+        },
+        "buildingName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "locationNote": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "dateOccurred": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["campus"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "authorDepartment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "description", "itemType", "category", "buildingName", "locationNote", "dateOccurred", "status", "visibility", "authorUid", "authorName", "authorDepartment", "createdAt", "updatedAt"]
+    },
+    "LostFoundClaim": {
+      "title": "LostFoundClaim",
+      "description": "Private handover claim submitted by a student for an open lost/found item.",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "claimantDepartment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 500
+        },
+        "contactMethod": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["itemId", "claimantUid", "claimantName", "claimantDepartment", "note", "contactMethod", "status", "createdAt", "updatedAt"]
+    },
+    "HackathonPost": {
+      "title": "HackathonPost",
+      "description": "Hackathon teammate recruitment listing posted by Andhra University students.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "hackathonName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "hackathonDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 800
+        },
+        "neededRoles": {
+          "type": "array",
+          "description": "1 to 6 needed team roles."
+        },
+        "techStack": {
+          "type": "array",
+          "description": "1 to 8 stack tags."
+        },
+        "teamSizeTarget": {
+          "type": "integer"
+        },
+        "currentMembers": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["On-Campus", "Online", "Hybrid"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["recruiting", "full", "closed"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["campus"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "authorDepartment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "hackathonName", "hackathonDate", "description", "neededRoles", "techStack", "teamSizeTarget", "currentMembers", "mode", "status", "visibility", "authorUid", "authorName", "authorDepartment", "createdAt", "updatedAt"]
+    },
+    "HackathonJoinRequest": {
+      "title": "HackathonJoinRequest",
+      "description": "Private application from a student to join a hackathon team.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "applicantDepartment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "roleOffered": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "pitch": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500
+        },
+        "contactHandle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["postId", "applicantUid", "applicantName", "applicantDepartment", "roleOffered", "pitch", "contactHandle", "status", "createdAt", "updatedAt"]
+    },
+    "ClassroomStatusCheck": {
+      "title": "ClassroomStatusCheck",
+      "description": "Student-reported live classroom occupancy update.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "buildingName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "occupancyStatus": {
+          "type": "string",
+          "enum": ["Available", "In Session", "Lab Reserved", "Maintenance"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["campus"]
+        },
+        "reporterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomCode", "buildingName", "occupancyStatus", "note", "visibility", "reporterUid", "reporterName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student profile metadata."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated student PII record."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/CampusNotice" },
+      "description": "Campus updates and official notices."
+    },
+    "/lost_found/{itemId}": {
+      "schema": { "$ref": "#/entities/LostFoundItem" },
+      "description": "Campus lost and found reports."
+    },
+    "/lost_found/{itemId}/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/LostFoundClaim" },
+      "description": "Private handover claims for a lost/found item."
+    },
+    "/hackathon_posts/{postId}": {
+      "schema": { "$ref": "#/entities/HackathonPost" },
+      "description": "Hackathon partner finder posts."
+    },
+    "/hackathon_posts/{postId}/join_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/HackathonJoinRequest" },
+      "description": "Private team join requests for a hackathon post."
+    },
+    "/classroom_checks/{checkId}": {
+      "schema": { "$ref": "#/entities/ClassroomStatusCheck" },
+      "description": "Live classroom occupancy check-ins."
+    }
+  }
+}
